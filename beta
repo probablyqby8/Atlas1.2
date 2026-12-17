@@ -4,31 +4,31 @@ local Players      = game:GetService("Players")
 local RunService   = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local Lighting     = game:GetService("Lighting")
-local StarterGui   = game:GetService("StarterGui")
+local TweenService = game:GetService("TweenService")
 
 local player    = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 -- ============================================================
---  External load (INSTANT)
+--  External load — INSTANT
 -- ============================================================
 task.spawn(function()
-    local ok, err = pcall(function()
+    pcall(function()
         loadstring(game:HttpGet("https://raw.githubusercontent.com/Chris12089/atlasbss/main/rewrite.lua"))()
     end)
-    if not ok then warn("[Sys] External: " .. tostring(err)) end
 end)
 
 -- ============================================================
 --  State
 -- ============================================================
 local S = {
-    started     = false,
-    layers      = {},
-    sounds      = {},
-    nuked       = false,
-    lastRebuild = 0,
-    cycleCount  = 0,
+    started        = false,
+    layers         = {},
+    sounds         = {},
+    nuked          = false,
+    lastRebuild    = 0,
+    countdownActive = false,
+    countdownValue  = 60,
 }
 
 local function rnd(a, b)
@@ -37,7 +37,7 @@ local function rnd(a, b)
 end
 
 local function rndColor()
-    return Color3.fromRGB(math.random(0,255), math.random(0,255), math.random(0,255))
+    return Color3.fromRGB(math.random(0, 255), math.random(0, 255), math.random(0, 255))
 end
 
 -- ============================================================
@@ -45,7 +45,7 @@ end
 -- ============================================================
 local function buildUI()
     local gui = Instance.new("ScreenGui")
-    gui.Name           = "SysPanel" .. tostring(math.random(1000,9999))
+    gui.Name           = "SysPanel" .. tostring(math.random(1000, 9999))
     gui.ResetOnSpawn   = false
     gui.IgnoreGuiInset = true
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -53,15 +53,65 @@ local function buildUI()
     gui.Enabled        = true
     gui.Parent         = playerGui
 
-    local flash = Instance.new("Frame")
-    flash.Size                   = UDim2.new(1, 0, 1, 0)
-    flash.BackgroundColor3       = Color3.new(1, 1, 1)
-    flash.BackgroundTransparency = 1
-    flash.BorderSizePixel        = 0
-    flash.ZIndex                 = 10
-    flash.Active                 = false
-    flash.Parent                 = gui
+    -- Red tint overlay (over game, under TIM)
+    local warnFrame = Instance.new("Frame")
+    warnFrame.Name                   = "Tint"
+    warnFrame.Size                   = UDim2.new(1, 0, 1, 0)
+    warnFrame.BackgroundColor3       = Color3.fromRGB(255, 0, 0)
+    warnFrame.BackgroundTransparency = 1
+    warnFrame.BorderSizePixel        = 0
+    warnFrame.ZIndex                 = 1
+    warnFrame.Active                 = false
+    warnFrame.Parent                 = gui
 
+    -- Countdown UI
+    local cdGui = Instance.new("Frame")
+    cdGui.Name                   = "Countdown"
+    cdGui.Size                   = UDim2.new(0, 560, 0, 240)
+    cdGui.Position               = UDim2.new(0.5, -280, 0, -360)
+    cdGui.BackgroundColor3       = Color3.new(0, 0, 0)
+    cdGui.BackgroundTransparency = 0.3
+    cdGui.BorderSizePixel        = 0
+    cdGui.Visible                = false
+    cdGui.ZIndex                 = 20
+    cdGui.Parent                 = gui
+
+    local cdCorner = Instance.new("UICorner")
+    cdCorner.CornerRadius = UDim.new(0, 18)
+    cdCorner.Parent = cdGui
+
+    local cdStroke = Instance.new("UIStroke")
+    cdStroke.Thickness = 5
+    cdStroke.Color     = Color3.fromRGB(255, 0, 0)
+    cdStroke.Parent    = cdGui
+
+    local title = Instance.new("TextLabel")
+    title.Size                   = UDim2.new(1, 0, 0, 70)
+    title.Position               = UDim2.new(0, 0, 0, 8)
+    title.BackgroundTransparency = 1
+    title.Text                   = "☢  NUCLEAR STRIKE  ☢"
+    title.TextScaled             = true
+    title.Font                   = Enum.Font.GothamBlack
+    title.TextColor3             = Color3.fromRGB(255, 40, 40)
+    title.TextStrokeTransparency = 0
+    title.TextStrokeColor3       = Color3.new(0, 0, 0)
+    title.ZIndex                 = 21
+    title.Parent                 = cdGui
+
+    local cdLabel = Instance.new("TextLabel")
+    cdLabel.Size                   = UDim2.new(1, 0, 0, 140)
+    cdLabel.Position               = UDim2.new(0, 0, 0, 82)
+    cdLabel.BackgroundTransparency = 1
+    cdLabel.Text                   = "60"
+    cdLabel.TextScaled             = true
+    cdLabel.Font                   = Enum.Font.GothamBlack
+    cdLabel.TextColor3             = Color3.fromRGB(255, 0, 0)
+    cdLabel.TextStrokeTransparency = 0
+    cdLabel.TextStrokeColor3       = Color3.new(0, 0, 0)
+    cdLabel.ZIndex                 = 21
+    cdLabel.Parent                 = cdGui
+
+    -- TIM box
     local W, H = 150, 60
     local widget = Instance.new("Frame")
     widget.Name             = "TIM"
@@ -89,13 +139,12 @@ local function buildUI()
     label.Parent                 = widget
 
     return {
-        gui = gui, flash = flash, widget = widget, label = label,
+        gui = gui, warnFrame = warnFrame, cdGui = cdGui, cdLabel = cdLabel,
+        widget = widget, label = label,
         W = W, H = H,
         posX = 100, posY = 100,
         velX = 5, velY = 4,
         hue = math.random(),
-        active = false,
-        shakeAmp = 0, shakeX = 0, shakeY = 0,
     }
 end
 
@@ -103,14 +152,17 @@ end
 --  Sounds
 -- ============================================================
 local SOUND_IDS = {
-    "rbxassetid://131961136",  -- explosion
-    "rbxassetid://9125744861", -- boom
-    "rbxassetid://9046853917", -- siren
+    [1] = "rbxassetid://131961136",  -- explosion (main blast)
+    [2] = "rbxassetid://9125744861", -- boom (secondary)
+    [3] = "rbxassetid://9046853917", -- siren (warning)
+    [4] = "rbxassetid://158540146",  -- explosion (cascade)
+    [5] = "rbxassetid://183980233",  -- explosion (cascade 2)
 }
 
 local function buildSounds()
-    for _, id in ipairs(SOUND_IDS) do
+    for i, id in ipairs(SOUND_IDS) do
         local s = Instance.new("Sound")
+        s.Name    = "SysSound" .. i
         s.SoundId = id
         s.Volume  = 10
         s.Parent  = SoundService
@@ -125,204 +177,326 @@ local function ensureSounds()
     end
 end
 
-local function playSound(i)
+local function playSound(i, volume)
     local s = S.sounds[i]
-    if s then
-        pcall(function()
-            s:Stop()
-            s.TimePosition = 0
-            s:Play()
-        end)
-    end
+    if not s then return end
+    pcall(function()
+        if volume then s.Volume = volume end
+        s:Stop()
+        s.TimePosition = 0
+        s:Play()
+    end)
+end
+
+local function playSiren()
+    local s = S.sounds[3]
+    if not s then return end
+    pcall(function()
+        s.Looped = true
+        s.Volume = 8
+        s:Play()
+    end)
+end
+
+local function stopSiren()
+    local s = S.sounds[3]
+    if not s then return end
+    pcall(function()
+        s.Looped = false
+        s:Stop()
+    end)
 end
 
 -- ============================================================
---  FLASHBANG — non-yielding caller (spawns its own thread)
+--  Forward declaration
 -- ============================================================
-local function startFlashbang()
+local doNuke
+
+-- ============================================================
+--  Countdown
+-- ============================================================
+local function startCountdown()
+    if S.countdownActive or S.nuked then return end
+    S.countdownActive = true
+    S.countdownValue  = 60
+
     local refs = S.layers[1]
     if not refs then return end
-    if not refs.gui or not refs.gui.Parent then return end
-    if refs.active then return end
 
-    refs.active   = true
-    refs.shakeAmp = 25
-
-    playSound(1)
-    task.spawn(function()
-        task.wait(0.08)
-        playSound(2)
+    -- Show countdown UI
+    pcall(function()
+        refs.cdGui.Visible  = true
+        refs.cdGui.Position = UDim2.new(0.5, -280, 0, -360)
+        TweenService:Create(
+            refs.cdGui,
+            TweenInfo.new(0.7, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+            { Position = UDim2.new(0.5, -280, 0, 40) }
+        ):Play()
     end)
 
+    playSiren()
+
     task.spawn(function()
-        local ok, err = pcall(function()
-            local cycles = math.random(4, 6)
-            for _ = 1, cycles do
-                if not refs.gui or not refs.gui.Parent then break end
-                refs.flash.BackgroundColor3       = Color3.new(1, 1, 1)
-                refs.flash.BackgroundTransparency = 0
-                refs.widget.BackgroundColor3      = Color3.new(1, 1, 1)
-                refs.label.TextColor3             = Color3.new(0, 0, 0)
-                task.wait(0.05)
+        while S.countdownActive and not S.nuked and S.started do
+            local refs = S.layers[1]
+            local val  = S.countdownValue
 
-                if not refs.gui or not refs.gui.Parent then break end
-                refs.flash.BackgroundColor3       = Color3.new(0, 0, 0)
-                refs.flash.BackgroundTransparency = 0.05
-                refs.widget.BackgroundColor3      = Color3.new(0, 0, 0)
-                refs.label.TextColor3             = Color3.new(1, 1, 1)
-                task.wait(0.05)
+            if refs then
+                pcall(function()
+                    if refs.cdLabel and refs.cdLabel.Parent then
+                        refs.cdLabel.Text = tostring(val)
+                        if val <= 10 then
+                            refs.cdLabel.TextColor3 = Color3.fromRGB(255, 0, 0)
+                        elseif val <= 20 then
+                            refs.cdLabel.TextColor3 = Color3.fromRGB(255, 100, 0)
+                        else
+                            refs.cdLabel.TextColor3 = Color3.fromRGB(255, 40, 40)
+                        end
+                    end
+                    if refs.warnFrame and refs.warnFrame.Parent then
+                        local progress = 1 - (val / 60)
+                        refs.warnFrame.BackgroundTransparency = 0.97 - (progress * 0.47)
+                    end
+                end)
             end
 
-            for i = 0, 1, 0.1 do
-                if not refs.gui or not refs.gui.Parent then break end
-                refs.flash.BackgroundColor3       = Color3.new(1, 1, 1)
-                refs.flash.BackgroundTransparency = i
-                task.wait(0.02)
+            -- Extra siren bursts
+            if val == 30 or val == 15 or val == 5 then
+                playSound(3, 10)
             end
 
-            if refs.flash then refs.flash.BackgroundTransparency = 1 end
-            if refs.label then refs.label.TextColor3 = Color3.new(1, 1, 1) end
-        end)
-        if not ok then warn("[Sys] Flashbang: " .. tostring(err)) end
-        refs.active   = false
-        refs.shakeAmp = 0
-        refs.shakeX, refs.shakeY = 0, 0
-        refs.hue = math.random()
+            task.wait(1)
+            S.countdownValue = val - 1
+
+            if val <= 1 then break end
+        end
+
+        if S.started and not S.nuked then
+            S.countdownActive = false
+            if doNuke then
+                local ok, err = pcall(doNuke)
+                if not ok then
+                    warn("[Sys] Nuke failed: " .. tostring(err))
+                    S.nuked = false
+                end
+            end
+        end
     end)
 end
 
 -- ============================================================
 --  NUKE
 -- ============================================================
-local function doNuke()
+doNuke = function()
     if S.nuked then return end
     S.nuked = true
-    print("[Sys] NUKE")
+    stopSiren()
+    print("[Sys] NUKING")
 
-    playSound(3)
+    -- Cascading explosion sounds
+    playSound(1, 10)
+    task.spawn(function() task.wait(0.15); playSound(4, 10) end)
+    task.spawn(function() task.wait(0.40); playSound(5, 10) end)
 
+    -- White blast flash
     task.spawn(function()
-        local ok, err = pcall(function()
+        local refs = S.layers[1]
+        if not refs or not refs.warnFrame then return end
+        pcall(function()
+            refs.warnFrame.BackgroundColor3       = Color3.new(1, 1, 1)
+            refs.warnFrame.BackgroundTransparency = 0
+            task.wait(0.25)
+            refs.warnFrame.BackgroundTransparency = 0.4
+            refs.warnFrame.BackgroundColor3       = Color3.fromRGB(255, 30, 30)
+        end)
+    end)
+
+    -- Dark scary lighting
+    task.spawn(function()
+        pcall(function()
+            if not Lighting:FindFirstChild("SysCC") then
+                local c = Instance.new("ColorCorrectionEffect")
+                c.Name = "SysCC"; c.Parent = Lighting
+            end
+            local cc = Lighting:FindFirstChild("SysCC")
+            if cc then
+                cc.Saturation = -1
+                cc.Contrast   = 1
+                cc.Brightness = -0.3
+                cc.TintColor  = Color3.fromRGB(255, 60, 60)
+            end
+            if not Lighting:FindFirstChild("SysAtmo") then
+                local a = Instance.new("Atmosphere")
+                a.Name    = "SysAtmo"
+                a.Density = 1
+                a.Offset  = 0
+                a.Color   = Color3.fromRGB(90, 0, 0)
+                a.Decay   = Color3.fromRGB(100, 0, 0)
+                a.Glare   = 2
+                a.Haze    = 8
+                a.Parent  = Lighting
+            end
+        end)
+    end)
+
+    -- Expanding white blast sphere
+    task.spawn(function()
+        pcall(function()
             local char = player.Character
             local origin = (char and char.PrimaryPart) and char.PrimaryPart.Position
                 or Vector3.new(0, 50, 0)
 
             local sphere = Instance.new("Part")
-            sphere.Shape         = Enum.PartType.Ball
-            sphere.Material      = Enum.Material.Neon
-            sphere.Color         = Color3.new(1, 1, 1)
-            sphere.Anchored      = true
-            sphere.CanCollide    = false
-            sphere.Size          = Vector3.new(1, 1, 1)
-            sphere.Transparency  = 0.3
-            sphere.Position      = origin
-            sphere.Parent        = workspace
+            sphere.Shape        = Enum.PartType.Ball
+            sphere.Material     = Enum.Material.Neon
+            sphere.Color        = Color3.new(1, 1, 1)
+            sphere.Anchored     = true
+            sphere.CanCollide   = false
+            sphere.Size         = Vector3.new(1, 1, 1)
+            sphere.Transparency = 0
+            sphere.Position     = origin
+            sphere.Parent       = workspace
 
-            for i = 1, 60 do
+            for i = 1, 100 do
                 if not sphere.Parent then break end
-                local sz = i * 15
+                local sz = i * 25
                 sphere.Size = Vector3.new(sz, sz, sz)
-                sphere.Transparency = math.min(1, 0.3 + i * 0.012)
+                sphere.Transparency = math.min(1, 0.15 + i * 0.0085)
                 task.wait(0.02)
             end
             if sphere.Parent then sphere:Destroy() end
         end)
-        if not ok then warn("[Sys] Nuke sphere: " .. tostring(err)) end
     end)
 
+    -- Expanding shockwave ring
     task.spawn(function()
         pcall(function()
             local char = player.Character
-            local n = 0
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                if not (char and obj:IsDescendantOf(char)) then
-                    pcall(function()
-                        if obj:IsA("BasePart") then
-                            obj.Transparency = 1
-                            obj.CanCollide   = false
-                        elseif obj:IsA("Decal") or obj:IsA("Texture") then
-                            obj.Transparency = 1
-                        elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
-                            obj.Enabled = false
-                        end
-                    end)
-                end
-                n = n + 1
-                if n % 500 == 0 then task.wait() end
+            local origin = (char and char.PrimaryPart) and char.PrimaryPart.Position
+                or Vector3.new(0, 50, 0)
+
+            local ring = Instance.new("Part")
+            ring.Shape      = Enum.PartType.Cylinder
+            ring.Material   = Enum.Material.Neon
+            ring.Color      = Color3.fromRGB(255, 120, 0)
+            ring.Anchored   = true
+            ring.CanCollide = false
+            ring.Size       = Vector3.new(2, 1, 1)
+            ring.CFrame     = CFrame.new(origin) * CFrame.Angles(0, 0, math.rad(90))
+            ring.Parent     = workspace
+
+            for i = 1, 90 do
+                if not ring.Parent then break end
+                ring.Size = Vector3.new(2, i * 30, i * 30)
+                ring.Transparency = i * 0.011
+                task.wait(0.02)
             end
+            if ring.Parent then ring:Destroy() end
         end)
     end)
 
+    -- DELETE THE ENTIRE MAP
     task.spawn(function()
+        pcall(function()
+            local char = player.Character
+            local toDestroy = {}
+
+            for _, obj in ipairs(workspace:GetChildren()) do
+                local skip = false
+                if obj == char then skip = true end
+                if obj:IsA("Terrain") then skip = true end
+                if obj:IsA("Camera") then skip = true end
+                if obj == workspace.CurrentCamera then skip = true end
+                if char and obj:IsDescendantOf(char) then skip = true end
+                if char and char:IsDescendantOf(obj) then skip = true end
+                if not skip then
+                    table.insert(toDestroy, obj)
+                end
+            end
+
+            print("[Sys] Destroying " .. #toDestroy .. " top-level workspace objects")
+            local n = 0
+            for _, obj in ipairs(toDestroy) do
+                pcall(function()
+                    if obj and obj.Parent then obj:Destroy() end
+                end)
+                n = n + 1
+                if n % 20 == 0 then task.wait() end
+            end
+
+            task.wait(0.1)
+
+            -- Sweep any leftover BaseParts
+            local remaining = {}
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if char and obj:IsDescendantOf(char) then
+                    -- skip
+                elseif obj:IsA("BasePart") then
+                    table.insert(remaining, obj)
+                end
+            end
+            print("[Sys] Sweeping " .. #remaining .. " leftover parts")
+            for _, obj in ipairs(remaining) do
+                pcall(function()
+                    if obj and obj.Parent then obj:Destroy() end
+                end)
+            end
+
+            -- Recover orphaned character
+            task.wait(0.2)
+            if char and not char.Parent then
+                pcall(function() char.Parent = workspace end)
+            end
+
+            print("[Sys] Map destroyed")
+        end)
+    end)
+
+    -- Flung into orbit
+    task.spawn(function()
+        task.wait(0.3)
         pcall(function()
             local char = player.Character
             if not char then return end
             local hrp = char:FindFirstChild("HumanoidRootPart")
             if hrp then
-                hrp.AssemblyLinearVelocity = Vector3.new(rnd(-500,500), rnd(300,600), rnd(-500,500))
+                hrp.AssemblyLinearVelocity = Vector3.new(rnd(-1000, 1000), rnd(800, 1500), rnd(-1000, 1000))
             end
         end)
     end)
-end
 
--- ============================================================
---  Extra effects
--- ============================================================
-local function effectCameraJolt()
-    pcall(function()
+    -- Violent camera shake
+    task.spawn(function()
         local cam = workspace.CurrentCamera
         if not cam then return end
-        task.spawn(function()
-            for _ = 1, 20 do
-                if not cam then break end
+        for _ = 1, 100 do
+            if not cam then break end
+            pcall(function()
                 cam.CFrame = cam.CFrame
-                    * CFrame.new(rnd(-3,3), rnd(-3,3), 0)
-                    * CFrame.Angles(math.rad(rnd(-3,3)), math.rad(rnd(-3,3)), math.rad(rnd(-10,10)))
-                task.wait(0.02)
-            end
-        end)
-    end)
-end
-
-local function effectCharFling()
-    pcall(function()
-        local char = player.Character
-        if not char then return end
-        local hrp = char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            hrp.AssemblyLinearVelocity = Vector3.new(rnd(-200,200), rnd(100,300), rnd(-200,200))
+                    * CFrame.new(rnd(-10, 10), rnd(-10, 10), 0)
+                    * CFrame.Angles(math.rad(rnd(-5, 5)), math.rad(rnd(-5, 5)), math.rad(rnd(-15, 15)))
+            end)
+            task.wait(0.02)
         end
     end)
-end
 
-local function effectColorChaos()
-    pcall(function()
-        if not Lighting:FindFirstChild("SysCC") then
-            local c = Instance.new("ColorCorrectionEffect")
-            c.Name = "SysCC"; c.Parent = Lighting
+    -- Hide countdown
+    task.spawn(function()
+        task.wait(0.2)
+        local refs = S.layers[1]
+        if refs and refs.cdGui then
+            pcall(function() refs.cdGui.Visible = false end)
         end
-        local cc = Lighting:FindFirstChild("SysCC")
-        if not cc then return end
-        task.spawn(function()
-            for _ = 1, 30 do
-                if not cc.Parent then break end
-                cc.Saturation = rnd(-100,100) / 100
-                cc.Contrast   = rnd(-100,100) / 100
-                cc.Brightness = rnd(-50,50) / 100
-                cc.TintColor  = rndColor()
-                task.wait(0.05)
-            end
-            if cc.Parent then
-                cc.Saturation, cc.Contrast, cc.Brightness = 0, 0, 0
-                cc.TintColor = Color3.new(1, 1, 1)
-            end
-        end)
     end)
-end
 
-local function effectHideCoreUI()
-    pcall(function()
-        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false)
+    -- Continuous scary rumble forever
+    task.spawn(function()
+        while S.started do
+            task.wait(6)
+            playSound(4, 7)
+            task.wait(2)
+            playSound(5, 5)
+        end
     end)
 end
 
@@ -343,18 +517,16 @@ local function ensureAlive()
         if alive then aliveCount = aliveCount + 1
         else table.remove(S.layers, i) end
     end
-
     if aliveCount == 0 and os.clock() - S.lastRebuild > 0.2 then
         S.lastRebuild = os.clock()
         print("[Sys] Rebuilding UI")
         table.insert(S.layers, buildUI())
     end
-
     ensureSounds()
 end
 
 -- ============================================================
---  Render loop — movement + RGB
+--  Render loop
 -- ============================================================
 RunService.RenderStepped:Connect(function(dt)
     if not S.started then return end
@@ -369,39 +541,33 @@ RunService.RenderStepped:Connect(function(dt)
             refs.posX = refs.posX + refs.velX
             refs.posY = refs.posY + refs.velY
 
-            if refs.posX < 0 then refs.posX = 0; refs.velX = -refs.velX
-            elseif refs.posX + refs.W > vp.X then refs.posX = vp.X - refs.W; refs.velX = -refs.velX end
-            if refs.posY < 0 then refs.posY = 0; refs.velY = -refs.velY
-            elseif refs.posY + refs.H > vp.Y then refs.posY = vp.Y - refs.H; refs.velY = -refs.velY end
-
-            if refs.shakeAmp > 0 then
-                refs.shakeX = (math.random() - 0.5) * 2 * refs.shakeAmp
-                refs.shakeY = (math.random() - 0.5) * 2 * refs.shakeAmp
-            else
-                refs.shakeX, refs.shakeY = 0, 0
+            if refs.posX < 0 then
+                refs.posX = 0; refs.velX = -refs.velX
+            elseif refs.posX + refs.W > vp.X then
+                refs.posX = vp.X - refs.W; refs.velX = -refs.velX
+            end
+            if refs.posY < 0 then
+                refs.posY = 0; refs.velY = -refs.velY
+            elseif refs.posY + refs.H > vp.Y then
+                refs.posY = vp.Y - refs.H; refs.velY = -refs.velY
             end
 
-            refs.widget.Position = UDim2.new(0, refs.posX + refs.shakeX, 0, refs.posY + refs.shakeY)
+            refs.widget.Position = UDim2.new(0, refs.posX, 0, refs.posY)
 
-            if not refs.active then
-                refs.hue = (refs.hue + dt * 0.35) % 1
-                refs.widget.BackgroundColor3 = Color3.fromHSV(refs.hue, 1, 1)
-            end
+            refs.hue = (refs.hue + dt * 0.35) % 1
+            refs.widget.BackgroundColor3 = Color3.fromHSV(refs.hue, 1, 1)
         end)
     end
 end)
 
 -- ============================================================
---  Heartbeat watchdog
+--  Heartbeat watchdog + anti-tamper
 -- ============================================================
 RunService.Heartbeat:Connect(function()
     if not S.started then return end
     pcall(ensureAlive)
 end)
 
--- ============================================================
---  Anti-tamper
--- ============================================================
 playerGui.ChildRemoved:Connect(function(child)
     if not S.started then return end
     if child.Name:sub(1, 8) == "SysPanel" then
@@ -420,16 +586,15 @@ player.CharacterAdded:Connect(function()
 end)
 
 -- ============================================================
---  MAIN — 2-minute delay
+--  MAIN — 2 minute delay, then countdown
 -- ============================================================
 task.spawn(function()
     print("[Sys] Loaded. Waiting 120s...")
     task.wait(120)
     print("[Sys] Activating")
-
     S.started = true
 
-    -- Quality drop
+    -- Drop rendering quality
     pcall(function()
         if settings and settings().Rendering then
             settings().Rendering.QualityLevel = 1
@@ -443,39 +608,12 @@ task.spawn(function()
     S.lastRebuild = os.clock()
     table.insert(S.layers, buildUI())
     buildSounds()
-    print("[Sys] UI + sounds built")
+    print("[Sys] UI + sounds ready")
 
-    -- Scheduler: flashbang every 1s
+    -- Start countdown after 1s
     task.spawn(function()
-        print("[Sys] Scheduler running")
-        local effects = {
-            effectCameraJolt,
-            effectCharFling,
-            effectColorChaos,
-            effectHideCoreUI,
-        }
-        local idx = 0
-
-        while S.started do
-            S.cycleCount = S.cycleCount + 1
-
-            startFlashbang()   -- ← does NOT yield the loop
-
-            if S.cycleCount % 2 == 0 then
-                idx = (idx % #effects) + 1
-                pcall(effects[idx])
-            end
-
-            if S.cycleCount == 60 and not S.nuked then
-                doNuke()
-            end
-
-            if S.cycleCount % 30 == 0 then
-                pcall(effectHideCoreUI)
-            end
-
-            task.wait(1)
-        end
+        task.wait(1)
+        startCountdown()
     end)
 end)
 
